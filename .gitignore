@@ -1,0 +1,14 @@
+.idea/
+.vscode/
+*.log
+.env
+.DS_Store
+service/vendor/
+platform-mock/vendor/
+service/node_modules/
+platform-mock/node_modules/
+service/.env
+platform-mock/.env
+service/database/*.sqlite
+platform-mock/database/*.sqlite
+**/storage/*.key

@@ -1,0 +1,189 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: carrier_billing
+      POSTGRES_USER: carrier
+      POSTGRES_PASSWORD: carrier
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carrier -d carrier_billing"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  platform-mock:
+    build:
+      context: ./platform-mock
+      dockerfile: ../docker/php/Dockerfile
+    environment:
+      APP_NAME: PlatformMock
+      APP_ENV: local
+      APP_KEY: base64:UdoLjwqk1UE1WL0sdulsRqpbewUC9QnzHe0ZKDRCy0s=
+      APP_DEBUG: "true"
+      APP_URL: http://platform-mock:8081
+      DB_CONNECTION: sqlite
+      DB_DATABASE: /data/database.sqlite
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      QUEUE_CONNECTION: sync
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      SERVICE_WEBHOOK_BASE_URL: http://service:8080
+      PLATFORM_APPLICATION_ID: APP_000123
+      PLATFORM_PASSWORD: secret_password
+    volumes:
+      - mock_sqlite:/data
+    command: >
+      sh -c "mkdir -p /data
+      && touch /data/database.sqlite
+      && php artisan config:cache
+      && php artisan migrate --force
+      && php artisan serve --host=0.0.0.0 --port=8081"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/up"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    ports:
+      - "8081:8081"
+
+  service:
+    build:
+      context: ./service
+      dockerfile: ../docker/php/Dockerfile
+    environment:
+      APP_NAME: DailyPass
+      APP_ENV: local
+      APP_KEY: base64:s+H6twCd/jpRXbqq3Ypd8BYwevOdWEuaE+noK1290Yg=
+      APP_DEBUG: "true"
+      APP_URL: http://service:8080
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: carrier_billing
+      DB_USERNAME: carrier
+      DB_PASSWORD: carrier
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      QUEUE_CONNECTION: database
+      CACHE_STORE: database
+      SESSION_DRIVER: database
+      PLATFORM_BASE_URL: http://platform-mock:8081
+      PLATFORM_APPLICATION_ID: APP_000123
+      PLATFORM_PASSWORD: secret_password
+      PLATFORM_SOURCE_ADDRESS: tel:7788
+      BILLING_DAILY_AMOUNT: "5.00"
+      BILLING_CURRENCY: XTS
+      BILLING_GRACE_MAX_ATTEMPTS: "3"
+      BILLING_E1318_MAX_ATTEMPTS: "5"
+      BILLING_E1318_BASE_DELAY_SECONDS: "2"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      platform-mock:
+        condition: service_healthy
+    command: >
+      sh -c "php artisan config:cache
+      && php artisan migrate --force
+      && php artisan serve --host=0.0.0.0 --port=8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/up"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    ports:
+      - "8088:8080"
+
+  service-worker:
+    build:
+      context: ./service
+      dockerfile: ../docker/php/Dockerfile
+    environment:
+      APP_NAME: DailyPass
+      APP_ENV: local
+      APP_KEY: base64:s+H6twCd/jpRXbqq3Ypd8BYwevOdWEuaE+noK1290Yg=
+      APP_DEBUG: "true"
+      APP_URL: http://service:8080
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: carrier_billing
+      DB_USERNAME: carrier
+      DB_PASSWORD: carrier
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      QUEUE_CONNECTION: database
+      CACHE_STORE: database
+      SESSION_DRIVER: database
+      PLATFORM_BASE_URL: http://platform-mock:8081
+      PLATFORM_APPLICATION_ID: APP_000123
+      PLATFORM_PASSWORD: secret_password
+      PLATFORM_SOURCE_ADDRESS: tel:7788
+      BILLING_DAILY_AMOUNT: "5.00"
+      BILLING_CURRENCY: XTS
+      BILLING_GRACE_MAX_ATTEMPTS: "3"
+      BILLING_E1318_MAX_ATTEMPTS: "5"
+      BILLING_E1318_BASE_DELAY_SECONDS: "2"
+    depends_on:
+      service:
+        condition: service_healthy
+    command: php artisan queue:work --sleep=1 --tries=3 --timeout=90
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'queue:work' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  service-scheduler:
+    build:
+      context: ./service
+      dockerfile: ../docker/php/Dockerfile
+    environment:
+      APP_NAME: DailyPass
+      APP_ENV: local
+      APP_KEY: base64:s+H6twCd/jpRXbqq3Ypd8BYwevOdWEuaE+noK1290Yg=
+      APP_DEBUG: "true"
+      APP_URL: http://service:8080
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: carrier_billing
+      DB_USERNAME: carrier
+      DB_PASSWORD: carrier
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      QUEUE_CONNECTION: database
+      CACHE_STORE: database
+      SESSION_DRIVER: database
+      PLATFORM_BASE_URL: http://platform-mock:8081
+      PLATFORM_APPLICATION_ID: APP_000123
+      PLATFORM_PASSWORD: secret_password
+      PLATFORM_SOURCE_ADDRESS: tel:7788
+      BILLING_DAILY_AMOUNT: "5.00"
+      BILLING_CURRENCY: XTS
+      BILLING_GRACE_MAX_ATTEMPTS: "3"
+      BILLING_E1318_MAX_ATTEMPTS: "5"
+      BILLING_E1318_BASE_DELAY_SECONDS: "2"
+    depends_on:
+      service:
+        condition: service_healthy
+    command: >
+      sh -c "while true; do php artisan schedule:run --verbose --no-interaction; sleep 60; done"
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'schedule:run|sleep' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres_data:
+  mock_sqlite:
